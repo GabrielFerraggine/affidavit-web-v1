@@ -317,208 +317,357 @@ window.addEventListener("DOMContentLoaded", () => {
     document.getElementById("year").textContent = new Date().getFullYear();
 });
 
-//Carrusel de cards
-class CarouselManager {
-    constructor(containerId) {
-        this.container = document.getElementById(containerId);
-        if (!this.container) {
-            console.error(`No se encontró el contenedor con ID: ${containerId}`);
-            return;
-        }
-        
-        this.cards = this.container.querySelectorAll('.carousel-card');
+//Carrousel para la version movile
+class MobileCarousel {
+    constructor(container) {
+        this.container = container;
+        this.cards = Array.from(container.querySelectorAll('.carousel-card'));
         this.currentIndex = 0;
-        this.isScrolling = false;
-        this.scrollTimeout = null;
+        this.totalCards = this.cards.length;
+        this.startX = 0;
+        this.currentX = 0;
+        this.isDragging = false;
+        this.animationId = null;
+        this.dragOffset = 0;
+        this.isAtStart = true;
+        this.isAtEnd = false;
         
         this.init();
     }
     
     init() {
-        // Agregar clase al contenedor si no la tiene
-        this.container.classList.add('cards-container');
+        // Solo activar en móvil
+        if (window.innerWidth > 820) {
+            this.resetStyles();
+            return;
+        }
         
-        // Crear indicadores de navegación específicos para este carrusel
-        this.createDots();
-        
-        // Configurar eventos
+        this.setupStyles();
         this.setupEventListeners();
+        this.updateCards();
+        this.createNavigation();
         
-        // Inicializar estado
-        this.updateActiveCard();
-    }
-    
-    createDots() {
-        // Crear contenedor de dots único para este carrusel
-        const dotsContainer = document.createElement('div');
-        dotsContainer.className = 'carousel-dots';
-        dotsContainer.setAttribute('data-carousel', this.container.id);
-        
-        this.cards.forEach((card, index) => {
-            const dot = document.createElement('button');
-            dot.className = 'carousel-dot';
-            dot.setAttribute('aria-label', `Ir a slide ${index + 1}`);
-            dot.setAttribute('data-index', index);
-            
-            dot.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                this.scrollToCard(index);
-            });
-            
-            dotsContainer.appendChild(dot);
-        });
-        
-        // Insertar después del contenedor
-        this.container.parentNode.insertBefore(dotsContainer, this.container.nextSibling);
-        
-        // Guardar referencia
-        this.dotsContainer = dotsContainer;
-        this.dots = dotsContainer.querySelectorAll('.carousel-dot');
-    }
-    
-    updateActiveCard() {
-        this.cards.forEach((card, index) => {
-            if (index === this.currentIndex) {
-                card.classList.add('active');
+        // Re-inicializar en resize
+        window.addEventListener('resize', () => {
+            if (window.innerWidth <= 820) {
+                this.setupStyles();
+                this.updateCards();
             } else {
-                card.classList.remove('active');
+                this.resetStyles();
             }
         });
-        
-        if (this.dots) {
-            this.dots.forEach((dot, index) => {
-                if (index === this.currentIndex) {
-                    dot.classList.add('active');
-                } else {
-                    dot.classList.remove('active');
-                }
-            });
-        }
     }
     
-    scrollToCard(index) {
-        if (index >= 0 && index < this.cards.length && !this.isScrolling) {
-            this.isScrolling = true;
-            this.currentIndex = index;
-            const card = this.cards[index];
-            
-            card.scrollIntoView({
-                behavior: 'smooth',
-                block: 'nearest',
-                inline: 'center'
-            });
-            
-            this.updateActiveCard();
-            
-            setTimeout(() => {
-                this.isScrolling = false;
-            }, 500);
-        }
+    setupStyles() {
+        this.container.style.position = 'relative';
+        this.container.style.overflow = 'hidden';
+        this.container.style.display = 'flex';
+        this.container.style.justifyContent = 'center';
+        this.container.style.alignItems = 'center';
+        this.container.style.touchAction = 'pan-y';
+        this.container.style.cursor = 'grab';
+        this.container.style.padding = '0';
+        
+        this.cards.forEach(card => {
+            card.style.position = 'absolute';
+            card.style.transition = 'none';
+            card.style.width = '75%'; // Reducido para mostrar bordes
+            card.style.maxWidth = '380px';
+            card.style.willChange = 'transform, opacity';
+            card.style.userSelect = 'none';
+            card.style.webkitUserSelect = 'none';
+            card.style.webkitTapHighlightColor = 'transparent';
+        });
+    }
+    
+    resetStyles() {
+        this.container.style = '';
+        this.cards.forEach(card => {
+            card.style = '';
+        });
+        
+        // Limpiar navegación si existe
+        const nav = this.container.parentElement.querySelector('.mobile-carousel-nav');
+        if (nav) nav.remove();
+        
+        const swipeIndicator = this.container.parentElement.querySelector('.swipe-indicator');
+        if (swipeIndicator) swipeIndicator.remove();
     }
     
     setupEventListeners() {
-        // Detectar el índice actual basado en el scroll
-        this.container.addEventListener('scroll', () => {
-            if (this.isScrolling) return;
+        // Eventos táctiles
+        this.container.addEventListener('touchstart', (e) => this.handleTouchStart(e), { passive: true });
+        this.container.addEventListener('touchmove', (e) => this.handleTouchMove(e), { passive: false });
+        this.container.addEventListener('touchend', (e) => this.handleTouchEnd(e), { passive: true });
+        
+        // Eventos de mouse para testing en desktop
+        this.container.addEventListener('mousedown', (e) => this.handleMouseDown(e));
+        window.addEventListener('mousemove', (e) => this.handleMouseMove(e));
+        window.addEventListener('mouseup', (e) => this.handleMouseUp(e));
+        
+        // Prevenir comportamiento por defecto en móvil
+        this.container.addEventListener('dragstart', (e) => e.preventDefault());
+    }
+    
+    handleTouchStart(e) {
+        this.startX = e.touches[0].clientX;
+        this.currentX = this.startX;
+        this.isDragging = true;
+        this.container.style.cursor = 'grabbing';
+        this.container.style.transition = 'none';
+        
+        // Cancelar animación en curso
+        if (this.animationId) {
+            cancelAnimationFrame(this.animationId);
+        }
+    }
+    
+    handleTouchMove(e) {
+        if (!this.isDragging) return;
+        
+        this.currentX = e.touches[0].clientX;
+        this.dragOffset = this.currentX - this.startX;
+        
+        // Prevenir scroll vertical cuando hay desplazamiento horizontal
+        if (Math.abs(this.dragOffset) > 10) {
+            e.preventDefault();
+        }
+        
+        this.updateCardsDuringDrag();
+    }
+    
+    handleTouchEnd(e) {
+        if (!this.isDragging) return;
+        this.isDragging = false;
+        this.container.style.cursor = 'grab';
+        
+        const threshold = this.container.offsetWidth * 0.2;
+        
+        if (Math.abs(this.dragOffset) > threshold) {
+            if (this.dragOffset > 0 && !this.isAtStart) {
+                this.previous();
+            } else if (this.dragOffset < 0 && !this.isAtEnd) {
+                this.next();
+            } else {
+                // No hay más cards en esa dirección
+                this.snapBack();
+            }
+        } else {
+            // Volver a la posición original
+            this.snapBack();
+        }
+        
+        this.dragOffset = 0;
+    }
+    
+    handleMouseDown(e) {
+        if (window.innerWidth > 820) return;
+        this.startX = e.clientX;
+        this.currentX = this.startX;
+        this.isDragging = true;
+        this.container.style.cursor = 'grabbing';
+        this.container.style.transition = 'none';
+    }
+    
+    handleMouseMove(e) {
+        if (!this.isDragging) return;
+        
+        this.currentX = e.clientX;
+        this.dragOffset = this.currentX - this.startX;
+        this.updateCardsDuringDrag();
+    }
+    
+    handleMouseUp(e) {
+        if (!this.isDragging) return;
+        this.isDragging = false;
+        this.container.style.cursor = 'grab';
+        
+        const threshold = this.container.offsetWidth * 0.2;
+        
+        if (Math.abs(this.dragOffset) > threshold) {
+            if (this.dragOffset > 0 && !this.isAtStart) {
+                this.previous();
+            } else if (this.dragOffset < 0 && !this.isAtEnd) {
+                this.next();
+            } else {
+                this.snapBack();
+            }
+        } else {
+            this.snapBack();
+        }
+        
+        this.dragOffset = 0;
+    }
+    
+    updateCardsDuringDrag() {
+        const containerWidth = this.container.offsetWidth;
+        const dragProgress = this.dragOffset / containerWidth;
+        
+        // Limitar el arrastre en los extremos
+        let limitedDragProgress = dragProgress;
+        if (this.isAtStart && dragProgress > 0) {
+            limitedDragProgress = dragProgress * 0.3; // Resistencia al inicio
+        } else if (this.isAtEnd && dragProgress < 0) {
+            limitedDragProgress = dragProgress * 0.3; // Resistencia al final
+        }
+        
+        this.cards.forEach((card, index) => {
+            let offset = index - this.currentIndex;
             
-            const containerWidth = this.container.offsetWidth;
-            const scrollPosition = this.container.scrollLeft;
+            // No circular: limitar offset a -1, 0, 1
+            if (offset < -1) offset = -1;
+            if (offset > 1) offset = 1;
             
-            let closestIndex = 0;
-            let minDistance = Infinity;
+            const basePosition = offset * containerWidth * 0.8; // 80% para mostrar bordes
+            const dragPosition = limitedDragProgress * containerWidth;
             
-            this.cards.forEach((card, index) => {
-                const cardLeft = card.offsetLeft;
-                const cardCenter = cardLeft + (card.offsetWidth / 2);
-                const containerCenter = scrollPosition + (containerWidth / 2);
-                const distance = Math.abs(cardCenter - containerCenter);
-                
-                if (distance < minDistance) {
-                    minDistance = distance;
-                    closestIndex = index;
-                }
+            let finalPosition = basePosition + dragPosition;
+            let opacity = 1 - Math.min(Math.abs(offset + limitedDragProgress) * 0.3, 0.7);
+            let scale = 1 - Math.min(Math.abs(offset + limitedDragProgress) * 0.05, 0.15);
+            
+            if (Math.abs(offset + limitedDragProgress) > 1.2) {
+                opacity = 0.3;
+                scale = 0.85;
+            }
+            
+            card.style.transform = `translateX(${finalPosition}px) scale(${scale})`;
+            card.style.opacity = opacity;
+            card.style.zIndex = Math.abs(offset) === 0 ? 3 : 2;
+        });
+    }
+    
+    updateCards() {
+        const containerWidth = this.container.offsetWidth;
+        
+        this.cards.forEach((card, index) => {
+            let offset = index - this.currentIndex;
+            
+            // No circular: limitar offset a -1, 0, 1
+            if (offset < -1) offset = -1;
+            if (offset > 1) offset = 1;
+            
+            const position = offset * containerWidth * 0.8; // 80% para mostrar bordes
+            let opacity = 1 - Math.min(Math.abs(offset) * 0.3, 0.7);
+            let scale = 1 - Math.min(Math.abs(offset) * 0.05, 0.15);
+            
+            if (Math.abs(offset) > 1) {
+                opacity = 0.3;
+                scale = 0.85;
+            }
+            
+            card.style.transition = 'transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.4s ease';
+            card.style.transform = `translateX(${position}px) scale(${scale})`;
+            card.style.opacity = opacity;
+            card.style.zIndex = Math.abs(offset) === 0 ? 3 : 2;
+            card.style.pointerEvents = offset === 0 ? 'auto' : 'none';
+        });
+        
+        // Actualizar estados
+        this.isAtStart = this.currentIndex === 0;
+        this.isAtEnd = this.currentIndex === this.totalCards - 1;
+        
+        this.updateNavigation();
+    }
+    
+    snapBack() {
+        this.updateCards();
+    }
+    
+    next() {
+        if (this.currentIndex < this.totalCards - 1) {
+            this.currentIndex++;
+            this.updateCards();
+        }
+    }
+    
+    previous() {
+        if (this.currentIndex > 0) {
+            this.currentIndex--;
+            this.updateCards();
+        }
+    }
+    
+    createNavigation() {
+        //Crear dots de navegación
+        let nav = this.container.parentElement.querySelector('.mobile-carousel-nav');
+        
+        if (!nav) {
+            nav = document.createElement('div');
+            nav.className = 'mobile-carousel-nav';
+            nav.style.cssText = `
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                gap: 8px;
+                margin-top: 20px;
+            `;
+            
+            this.container.parentElement.appendChild(nav);
+        }
+        
+        nav.innerHTML = '';
+        
+        this.cards.forEach((_, index) => {
+            const dot = document.createElement('button');
+            dot.className = 'mobile-carousel-dot';
+            dot.style.cssText = `
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background-color: #ccc;
+                border: none;
+                padding: 0;
+                cursor: pointer;
+                transition: all 0.3s ease;
+            `;
+            dot.setAttribute('aria-label', `Ir a card ${index + 1}`);
+            
+            dot.addEventListener('click', () => {
+                this.currentIndex = index;
+                this.updateCards();
             });
             
-            if (closestIndex !== this.currentIndex) {
-                this.currentIndex = closestIndex;
-                this.updateActiveCard();
-            }
+            nav.appendChild(dot);
         });
         
-        // Detectar fin del scroll para ajustar la posición
-        this.container.addEventListener('scroll', () => {
-            clearTimeout(this.scrollTimeout);
-            
-            this.scrollTimeout = setTimeout(() => {
-                if (!this.isScrolling) {
-                    this.scrollToCard(this.currentIndex);
-                }
-            }, 150);
-        });
-        
-        // Soporte para gestos táctiles
-        this.setupTouchEvents();
-    }
-    
-    setupTouchEvents() {
-        let touchStartX = 0;
-        let touchStartY = 0;
-        let touchEndX = 0;
-        let touchEndY = 0;
-        let isSwiping = false;
-        
-        this.container.addEventListener('touchstart', (e) => {
-            touchStartX = e.changedTouches[0].screenX;
-            touchStartY = e.changedTouches[0].screenY;
-            isSwiping = true;
-        }, { passive: true });
-        
-        this.container.addEventListener('touchmove', (e) => {
-            if (!isSwiping) return;
-            
-            touchEndX = e.changedTouches[0].screenX;
-            touchEndY = e.changedTouches[0].screenY;
-            
-            const deltaX = Math.abs(touchEndX - touchStartX);
-            const deltaY = Math.abs(touchEndY - touchStartY);
-            
-            if (deltaY > deltaX) {
-                isSwiping = false;
-            }
-        }, { passive: true });
-        
-        this.container.addEventListener('touchend', (e) => {
-            if (!isSwiping) return;
-            
-            touchEndX = e.changedTouches[0].screenX;
-            this.handleSwipe(touchStartX, touchEndX);
-            isSwiping = false;
-        });
-    }
-    
-    handleSwipe(startX, endX) {
-        const swipeThreshold = 50;
-        const deltaX = endX - startX;
-        
-        if (Math.abs(deltaX) > swipeThreshold) {
-            if (deltaX < 0 && this.currentIndex < this.cards.length - 1) {
-                this.scrollToCard(this.currentIndex + 1);
-            } else if (deltaX > 0 && this.currentIndex > 0) {
-                this.scrollToCard(this.currentIndex - 1);
-            }
+        // Agregar indicador de swipe dinámico
+        if (!this.container.parentElement.querySelector('.swipe-indicator')) {
+            const swipeIndicator = document.createElement('div');
+            swipeIndicator.className = 'swipe-indicator';
+            swipeIndicator.style.cssText = `
+                text-align: center;
+                margin-top: 10px;
+                font-size: 12px;
+                color: #999;
+                transition: opacity 0.3s ease;
+            `;
+            this.container.parentElement.appendChild(swipeIndicator);
         }
+    }
+    
+    updateNavigation() {
+        const dots = this.container.parentElement.querySelectorAll('.mobile-carousel-dot');
+        const swipeIndicator = this.container.parentElement.querySelector('.swipe-indicator');
+        
+        dots.forEach((dot, index) => {
+            if (index === this.currentIndex) {
+                dot.style.backgroundColor = '#333';
+                dot.style.transform = 'scale(1.3)';
+            } else {
+                dot.style.backgroundColor = '#ccc';
+                dot.style.transform = 'scale(1)';
+            }
+        });
     }
 }
 
-// Inicializar todos los carruseles de la página
-document.addEventListener('DOMContentLoaded', function() {
-    // Buscar todos los contenedores de cards y crear un carrusel para cada uno
-    const carouselContainers = document.querySelectorAll('[data-carousel]');
+//Inicializar el carrusel móvil
+document.addEventListener('DOMContentLoaded', () => {
+    const carouselContainer = document.querySelector('[data-carousel]');
     
-    carouselContainers.forEach(container => {
-        new CarouselManager(container.id);
-    });
+    if (carouselContainer) {
+        new MobileCarousel(carouselContainer);
+    }
 });
 
 //Menu hamburguesa
